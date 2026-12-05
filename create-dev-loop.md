@@ -189,7 +189,8 @@ If a required workflow shows no successful run in its whole recorded history on 
 **Close stale-open issues first.** Check whether any open issues were resolved by
 recent PRs but not yet closed. Cross-reference `git log` against open issue titles:
 \`\`\`bash
-gh issue close <number> --comment "Resolved in PR #<n>."
+gh-post issue comment <number> -R {{GITHUB_OWNER}}/{{GITHUB_REPO}} --body "Resolved in PR #<n>."
+gh issue close <number>
 \`\`\`
 
 Scan for improvements not yet tracked:
@@ -324,10 +325,13 @@ Count the soft ceiling against **non-test net LOC**. If non-test changes exceed 
 
 **Verify forward references too.** The checks above cover issues that already exist. A PR body can also promise an issue that does not exist yet — "a follow-up issue has been filed", "deferred to a separate issue" — and Phase 1's "Record skip reasons" instruction actively produces such promises. If the session is interrupted between writing the body and filing the issue, the PR reads as though the work is tracked when nothing tracks it. File every follow-up issue the body promises **before** writing the body, and cite it by number (`filed as #N`), never by an unverifiable phrase. Before pushing, run `gh issue view <N>` on every `#N` the body mentions, not only the ones under a closing keyword. Deferred work described without a number to point at cannot be audited later.
 
+**Session tools.** Where `pr-wait`, `pr-land` and `gh-post` are on `PATH` (`command -v pr-wait pr-land gh-post`), use them instead of the raw `gh` steps they replace; where they are absent, run the `gh` fallback shown beside each. `gh-post` wraps `gh pr create`, `gh pr comment`, `gh issue create` and `gh issue comment`: it refuses first-person prose and appends the sign-off and attribution, so bodies are written in passive voice and never carry a hand-typed sign-off. `pr-wait` blocks until every check on the PR head is terminal and prints one verdict line (`PASS`, `PASS-LOCALCI`, `FAIL`, `BILLING`, `NO-CHECKS`, `TIMEOUT`); on a private repo whose hosted jobs are refused for billing it prints the `localci` command to run instead of waiting. `pr-land` is the mechanical merge gate (head branch, head SHA, every check pass/skipping or `localci` success, `--match-head-commit`). It is the gate, **never the permission**: whether this loop may merge at all is still decided by Phase 8's rules.
+
 \`\`\`bash
 git push -u origin {{BRANCH_PREFIX}}/<short-description>
 # compose the body with the Write tool to a uniquely-named scratch file first (Phase 3 scratch-file rule)
-gh pr create --title "..." --body-file <scratch-file-path>
+gh-post pr create -R {{GITHUB_OWNER}}/{{GITHUB_REPO}} --head {{BRANCH_PREFIX}}/<short-description> --title "..." --body-file <scratch-file-path>
+# without gh-post: gh pr create --title "..." --body-file <scratch-file-path>
 \`\`\`
 
 PR body must include:
@@ -405,7 +409,8 @@ Perform a self-review. This step is anchored on external signals ({{EXTERNAL_SIG
    #   - ...
    #
    #   <one-line summary; fold any out-of-diff observations into this body>
-   gh pr comment <number> --body-file <scratch-file-path>
+   gh-post pr comment <number> -R {{GITHUB_OWNER}}/{{GITHUB_REPO}} --body-file <scratch-file-path>
+   # without gh-post: gh pr comment <number> --body-file <scratch-file-path>
    \`\`\`
    Remove the scratch file afterward per the scratch-file-handling rule above.
 
@@ -477,7 +482,7 @@ Only proceed when a complete pass finds nothing wrong.
 
 **Regression gate.** For each issue in `Closes #N` that is a bug fix or describes incorrect behavior, verify the diff includes a new or modified test (or, for projects whose external anchor is manual validation, a new validation step) that exercises the fix — and that it was confirmed empirically (the Phase 4 revert-and-run, or its fallback ladder when the local anchor cannot run: FAIL/RED with the fix reverted, PASS/GREEN with it restored), not by reasoning alone. If absent, do not merge — either add the regression coverage or reclassify the issue. Per RESEARCH.md §3, regression evidence is the only way to distinguish a real fix from a coincidental patch.
 
-**Do-not-auto-merge path check.** Before invoking `gh pr merge`, list the files this PR modifies and check them against the do-not-auto-merge list. If any modified path matches, do not merge automatically — leave the PR open and report to the user for manual review.
+**Do-not-auto-merge path check.** Before invoking `pr-land` (or `gh pr merge`), list the files this PR modifies and check them against the do-not-auto-merge list. If any modified path matches, do not merge automatically — leave the PR open and report to the user for manual review.
 
 \`\`\`bash
 git diff --name-only origin/{{DEFAULT_BRANCH}}...HEAD
@@ -498,9 +503,12 @@ Repo-specific entries:
 If no modified path matches, proceed:
 
 \`\`\`bash
-gh pr merge <number> --squash --delete-branch
+pr-land {{GITHUB_OWNER}}/{{GITHUB_REPO}} <number> --branch {{BRANCH_PREFIX}}/<short-description> --sha <head SHA the anchor passed on> --method squash --delete-branch
+# without pr-land: gh pr merge <number> --squash --delete-branch --match-head-commit <head SHA the anchor passed on>
 git checkout {{DEFAULT_BRANCH}} && git pull
 \`\`\`
+
+`pr-land` refuses (exit 1) when the PR's head branch is not this cycle's branch, its head is not the SHA the anchor passed on, or any check is not pass/skipping; treat a refusal as a red anchor (re-run Phase 4 step 1 on the new head), never as something to work around. It checks mechanics only: the regression gate, the do-not-auto-merge check and the merge-authority rules in this phase still decide whether to run it at all.
 
 **Review-ready hand-off is a valid terminal state — not a failed cycle.** On a repo with no autonomous merge path (branch-protected `{{DEFAULT_BRANCH}}` requiring an approving review, and/or repository auto-merge disabled), a clean, anchor-green PR's true terminal state is *open + self-review posted + awaiting human approval*. Expect `gh pr merge` → `the base branch policy prohibits the merge` and `--auto` → `Auto merge is not allowed for this repository`. **Never use `--admin`** to bypass a deliberately-configured human gate, and a later self-audit must not score "could not auto-merge" as a failure. A do-not-auto-merge path match blocks **autonomous** merge only: if the human codeowner explicitly authorizes the merge after being shown which protected path matched, that authorization satisfies the hold — proceed (still run the Phase 7 docs sweep + the regression gate above first), and state in the merge report which protected path was overridden and by whose authorization.
 
@@ -513,7 +521,8 @@ git checkout {{DEFAULT_BRANCH}} && git pull
 Verify issues auto-closed. Close any that did not:
 \`\`\`bash
 gh issue list --state open
-gh issue close <number> --comment "Resolved in PR #<n>."
+gh-post issue comment <number> -R {{GITHUB_OWNER}}/{{GITHUB_REPO}} --body "Resolved in PR #<n>."
+gh issue close <number>
 \`\`\`
 
 **Proceed to Phase 9.** Do not stop here — the self-audit is mandatory whether or not anything was implemented.
@@ -545,7 +554,7 @@ gh issue close <number> --comment "Resolved in PR #<n>."
 
 3. **For each FAIL item not already tracked, file a labeled issue** so triage knows where the gap belongs:
    \`\`\`bash
-   gh issue create --repo {{SKILL_REPO_OWNER}}/<slug>-dev-loop \
+   gh-post issue create --repo {{SKILL_REPO_OWNER}}/<slug>-dev-loop \
      --title "<short description of the gap>" \
      --body "<what was ambiguous or missing, and suggested instruction text>" \
      --label <one-of: template-rule | repo-specific | edge-case | research-gap | process>
@@ -640,7 +649,7 @@ Use findings from Step 2 to substitute each `{{placeholder}}`. The table below c
 | `VALIDATION_NOTE` | Only when `COMPILE_CMD` or `TEST_CMD` is a shell comment rather than a real command: a one-line parenthetical placed directly under the Phase 3 verify fence, stating what actually gates correctness — e.g. `(no automated test command or linter exists for this repo — the manual validation checklist in Phase 4 is the real gate)`. Omit the conditional block entirely when both are real commands. |
 | `REVALIDATE_INSTRUCTION` | Imperative clause opening the Phase 6 re-verification sentence (capitalized, no trailing period; it is followed by "after every fix"). With a test suite: `Run \`$MVN test\``. Without one: `Re-run the Phase 3 manual validation checklist`. Must name the same check as `TEST_CMD` and `EXTERNAL_SIGNAL_CMD`. |
 | `EXTERNAL_SIGNAL_LABEL` | Short label for the anchor used in Phase 4 self-review. `CI` when the repo has CI workflows; `manual validation` when the project uses a fixture or test-command checklist (e.g. a doc-only repo); otherwise a project-specific phrase like `snapshot regression suite`. |
-| `EXTERNAL_SIGNAL_CMD` | The command or step list that produces the anchor signal, rendered as a fenced code block indented 3 spaces so it nests under the Phase 4 step 1 list item. For CI: a bash fence containing `gh pr checks <number> --watch`. For manual validation: a numbered checklist of validation steps wrapped in a fence (or written as a plain indented checklist). Whichever form is used, the entire substituted block must keep the 3-space indent on every line. |
+| `EXTERNAL_SIGNAL_CMD` | The command or step list that produces the anchor signal, rendered as a fenced code block indented 3 spaces so it nests under the Phase 4 step 1 list item. For CI: a bash fence containing `pr-wait <owner>/<repo> <number>` (the real owner/repo substituted) with the fallback comment `# without pr-wait: gh pr checks <number> --watch`, followed by one line: exit 0 is green; exit 2 (`BILLING`) means run the `localci` command it prints and then re-run `pr-wait`; any other non-zero exit is red. Record the head SHA the verdict was read on (`gh pr view <number> --json headRefOid -q .headRefOid`) — Phase 8 passes it to `pr-land --sha`. For manual validation: a numbered checklist of validation steps wrapped in a fence (or written as a plain indented checklist). Whichever form is used, the entire substituted block must keep the 3-space indent on every line. |
 | `REVIEWER` | Primary human reviewer from CODEOWNERS or recent PRs, or unset. **Never Copilot** (`@copilot` / `Copilot` / `copilot-pull-request-reviewer`): Copilot review spends the GitHub Actions minutes CI needs, so it is off fleet-wide (owner decision 2026-11-18). If the only past reviewer was Copilot, leave `REVIEWER` unset and the loop goes straight to self-review. |
 | `SCAN_CHECKLIST` | Repo-specific anti-patterns found in CLAUDE.md + common ones for the language |
 | `CODE_PATTERNS` | Bullet list from CLAUDE.md; omit section if no CLAUDE.md |
